@@ -1,0 +1,984 @@
+using ASCOM.DeviceInterface;
+
+using System;
+using ASCOM;
+using ASCOM.Utilities;
+using ASCOM.Astrometry.AstroUtils;
+using System.Collections;
+using System.Globalization;
+using System.Runtime.InteropServices;
+
+namespace ASCOM.vkTMCLScope
+{
+    [Guid("045b2ced-6f70-4a3a-8483-1891f235deb1")]
+    [ClassInterface(ClassInterfaceType.None)]
+    public class Telescope : ITelescopeV3, IDisposable
+    {
+        /// ASCOM DeviceID (COM ProgID) for this driver.
+        /// The DeviceID is used by ASCOM applications to load the driver at runtime.
+        internal static string driverID = "ASCOM.vkTMCLScope.Telescope";
+
+        /// Driver description that displays in the ASCOM Chooser.
+        private static string driverDescription = "vkTMCLScope driver v0.01";
+
+        /// Right ascension and declination speed of the device in sideral multiple (earth rotation multiple)
+        internal static double rightAscensionSideralRatePlus = 9;//8X Sideral Rate + 1 for earth rotation
+        internal static double rightAscensionSideralRateMinus = 7;//8X Sideral Rate - 1 for earth rotation
+        internal static double declinationSideralRatePlus = 8;
+        internal static double declinationSideralRateMinus = 8;
+
+        /// COM port for arduino access
+        internal static string comPort = "";
+
+        /// Enable logging
+        internal static bool traceState = false;
+
+        /// ASCOM Utilities object, used only to calculate dates
+        private Util utilities = new Util();
+		  AstroUtils astroUtilities = new AstroUtils();
+
+        /// Logger
+         private TraceLogger tl;
+
+        /// Handles the communication with the arduino
+        private DeviceController deviceController;
+
+        /// Controller for each axis, talks with the device controller to start / stop movement, keeps track of the position while doing so
+        private AxisController[] axisControllers;
+
+        public Telescope()
+        {
+            // Read device configuration from the ASCOM Profile store
+            ReadProfile();
+
+            tl = new TraceLogger("", "vkTMCLScope");
+            tl.Enabled = traceState;
+            tl.LogMessage("Telescope", "Starting initialisation");
+
+            deviceController = new DeviceController();
+
+            //Setup the axes
+            axisControllers = new AxisController[2];
+            axisControllers[(int)Axis.RA] = new AxisController(Axis.RA, this.deviceController, -Constants.RA_PER_SECOND * rightAscensionSideralRateMinus, Constants.RA_PER_SECOND * rightAscensionSideralRatePlus);
+            axisControllers[(int)Axis.DEC] = new AxisController(Axis.DEC, this.deviceController, -Constants.DEGREES_PER_SECOND * declinationSideralRateMinus, Constants.DEGREES_PER_SECOND * declinationSideralRatePlus);
+            tl.LogMessage("Telescope", "Completed initialisation");
+        }
+
+
+        #region Common properties and methods.
+
+        /// Displays the Setup Dialog form.
+        /// If the user clicks the OK button to dismiss the form, then
+        /// the new settings are saved, otherwise the old values are reloaded.
+        /// THIS IS THE ONLY PLACE WHERE SHOWING USER INTERFACE IS ALLOWED!
+        public void SetupDialog()
+        {
+            // Only show the setup dialog if not connected
+            if (this.deviceController.Connected)
+            {
+                System.Windows.Forms.MessageBox.Show("Already connected, just press OK");
+                return;
+            }
+
+            using (SetupDialogForm setupDialogForm = new SetupDialogForm())
+            {
+                var result = setupDialogForm.ShowDialog();
+                if (result == System.Windows.Forms.DialogResult.OK)
+                {
+                    WriteProfile(); // Persist device configuration values to the ASCOM Profile store
+                }
+            }
+        }
+
+        public string vkCommandVersion(byte[] cmd_ba)
+        {
+            return deviceController.vkCommandVersion(cmd_ba);
+        }
+
+        public void CommandBlind(string command, bool raw)
+        {
+            CheckConnected("CommandBlind");
+            // Call CommandString and return as soon as it finishes
+            this.CommandString(command, raw);
+        }
+
+        public bool CommandBool(string command, bool raw)
+        {
+            CheckConnected("CommandBool");
+            return deviceController.CommandBool(command);
+        }
+
+        public string CommandString(string command, bool raw)
+        {
+            CheckConnected("CommandString");
+            return deviceController.CommandString(command);
+        }
+
+        public bool Connected
+        {
+            get
+            {
+                tl.LogMessage("Tel Connected Get", this.deviceController.Connected.ToString());
+                return this.deviceController.Connected;
+            }
+            set
+            {
+                tl.LogMessage("Connected Setvk", value.ToString());
+                if (value == this.deviceController.Connected)
+                {
+                    tl.LogMessage("vk", "1");
+                    return;
+                }
+                if (value)
+                {
+                    tl.LogMessage("vk", "2");
+                    this.deviceController.Connect(comPort);
+                }
+                else
+                {
+                    tl.LogMessage("vk", "3");
+                    this.deviceController.Disconnect();
+                }
+            }
+        }
+
+        public string Description
+        {
+            get
+            {
+                byte[] version_rqst = {0x01, 0x88, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00};
+
+                string retval = this.vkCommandVersion(version_rqst);
+
+                tl.LogMessage("Description Get", retval);
+                return retval;
+            }
+        }
+
+        public string DriverInfo
+        {
+            get
+            {
+                Version version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+                string driverInfo = "Information about the driver itself. Version: " + DriverVersion;
+                tl.LogMessage("DriverInfo Get", driverInfo);
+                return driverInfo;
+            }
+        }
+
+        public string DriverVersion
+        {
+            get
+            {
+                Version version = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+                string driverVersion = String.Format(CultureInfo.InvariantCulture, "{0}.{1}", version.Major, version.Minor);
+                tl.LogMessage("DriverVersion Get", driverVersion);
+                return driverVersion;
+            }
+        }
+
+        public short InterfaceVersion
+        {
+            // set by the driver wizard
+            get
+            {
+                tl.LogMessage("InterfaceVersion Get", "3");
+                return 3;
+            }
+        }
+
+        public string Name
+        {
+            get
+            {
+                string name = "vkTMCLScope";
+                tl.LogMessage("Name Get", name);
+                return name;
+            }
+        }
+
+        #endregion
+
+        #region ITelescope Implementation
+        public void AbortSlew()
+        {
+	        tl.LogMessage("AbortSlew", "Not implemented");
+	        throw new ASCOM.MethodNotImplementedException("AbortSlew");
+        }
+
+        public AlignmentModes AlignmentMode
+        {
+            get
+            {
+	            tl.LogMessage("AlignmentMode Get", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("AlignmentMode", false);
+            }
+        }
+
+        public double Altitude
+        {
+            get
+            {
+                tl.LogMessage("Altitude", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("Altitude", false);
+            }
+        }
+
+        public double ApertureArea
+        {
+            get
+            {
+                tl.LogMessage("ApertureArea Get", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("ApertureArea", false);
+            }
+        }
+
+        public double ApertureDiameter
+        {
+            get
+            {
+                tl.LogMessage("ApertureDiameter Get", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("ApertureDiameter", false);
+            }
+        }
+
+        public bool AtHome
+        {
+            get
+            {
+                //No feedback on position=> never at home
+                tl.LogMessage("AtHome", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+        public bool AtPark
+        {
+            get
+            {
+                //No feedback on position=> never parked
+                tl.LogMessage("AtPark", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+	    public IAxisRates AxisRates(TelescopeAxes Axis)
+	    {
+	        tl.LogMessage("AxisRates", "Get - " + Axis.ToString());
+	        return new AxisRates(Axis);
+	    }
+
+        public double Azimuth
+        {
+            get
+            {
+                tl.LogMessage("Azimuth Get", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("Azimuth", false);
+            }
+        }
+
+        public bool CanFindHome
+        {
+            get
+            {
+                //No feedback on position=> cannot find home
+                tl.LogMessage("CanFindHome", "Get - " + false.ToString());
+                return false;
+            }
+        }        
+
+	    public bool CanMoveAxis(TelescopeAxes Axis)
+	    {
+	        tl.LogMessage("CanMoveAxis", "Get - " + Axis.ToString());
+	        switch (Axis)
+	        {
+	            case TelescopeAxes.axisPrimary: return false;
+	            case TelescopeAxes.axisSecondary: return false;
+	            case TelescopeAxes.axisTertiary: return false;
+	            default: throw new InvalidValueException("CanMoveAxis", Axis.ToString(), "0 to 2");
+	        }
+	    }
+
+	    public bool CanPark
+	    {
+	        get
+	        {
+	            tl.LogMessage("CanPark", "Get - " + false.ToString());
+	            return false;
+	        }
+	    }
+
+	    public bool CanPulseGuide
+	    {
+	        get
+	        {
+	            tl.LogMessage("CanPulseGuide", "Get - " + false.ToString());
+	            return false;
+	        }
+	    }
+
+        public bool CanSetDeclinationRate
+        {
+            get
+            {
+                tl.LogMessage("CanSetDeclinationRate", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+        public bool CanSetGuideRates
+        {
+            get
+            {
+                tl.LogMessage("CanSetGuideRates", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+        public bool CanSetPark
+        {
+            get
+            {
+                tl.LogMessage("CanSetPark", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+        public bool CanSetPierSide
+        {
+            get
+            {
+                tl.LogMessage("CanSetPierSide", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+        public bool CanSetRightAscensionRate
+        {
+            get
+            {
+                tl.LogMessage("CanSetRightAscensionRate", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+        public bool CanSetTracking
+        {
+            get
+            {
+                tl.LogMessage("CanSetTracking", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+	    public bool CanSlew
+	    {
+	        get
+	        {
+	            tl.LogMessage("CanSlew", "Get - " + false.ToString());
+	            return false;
+	        }
+	    }
+
+        public bool CanSlewAltAz
+        {
+            get
+            {
+                tl.LogMessage("CanSlewAltAz", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+        public bool CanSlewAltAzAsync
+        {
+            get
+            {
+                tl.LogMessage("CanSlewAltAzAsync", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+	    public bool CanSlewAsync
+	    {
+	        get
+	        {
+	            tl.LogMessage("CanSlewAsync", "Get - " + false.ToString());
+	            return false;
+	        }
+	    }
+
+	    public bool CanSync
+	    {
+	        get
+	        {
+	            tl.LogMessage("CanSync", "Get - " + false.ToString());
+	            return false;
+	        }
+	    }
+
+        public bool CanSyncAltAz
+        {
+            get
+            {
+                tl.LogMessage("CanSyncAltAz", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+        public bool CanUnpark
+        {
+            get
+            {
+                tl.LogMessage("CanUnpark", "Get - " + false.ToString());
+                return false;
+            }
+        }
+
+	    public double Declination
+	    {
+	        get
+	        {
+	            double declination = 0.0;
+	            tl.LogMessage("Declination", "Get - " + utilities.DegreesToDMS(declination, ":", ":"));
+	            return declination;
+	        }
+	    }
+
+        public double DeclinationRate
+        {
+            get
+            {
+                double declination = 0.0;
+                tl.LogMessage("DeclinationRate", "Get - " + declination.ToString());
+                return declination;
+            }
+            set
+            {
+                tl.LogMessage("DeclinationRate Set", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("DeclinationRate", true);
+            }
+        }
+
+        public PierSide DestinationSideOfPier(double RightAscension, double Declination)
+        {
+            tl.LogMessage("DestinationSideOfPier Get", "Not implemented");
+            throw new ASCOM.PropertyNotImplementedException("DestinationSideOfPier", false);
+        }
+
+        public bool DoesRefraction
+        {
+            get
+            {
+                tl.LogMessage("DoesRefraction Get", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("DoesRefraction", false);
+            }
+            set
+            {
+                tl.LogMessage("DoesRefraction Set", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("DoesRefraction", true);
+            }
+        }
+
+        public EquatorialCoordinateType EquatorialSystem
+        {
+            get
+            {
+                EquatorialCoordinateType equatorialSystem = EquatorialCoordinateType.equTopocentric;
+                tl.LogMessage("DeclinationRate", "Get - " + equatorialSystem.ToString());
+                return equatorialSystem;
+            }
+        }
+
+        public void FindHome()
+        {
+            tl.LogMessage("FindHome", "Not implemented");
+            throw new ASCOM.MethodNotImplementedException("FindHome");
+        }
+
+        public double FocalLength
+        {
+            get
+            {
+                tl.LogMessage("FocalLength Get", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("FocalLength", false);
+            }
+        }
+
+	    public double GuideRateDeclination
+	    {
+	        get
+	        {
+	            tl.LogMessage("GuideRateDeclination Get", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("GuideRateDeclination", false);
+	        }
+	        set
+	        {
+	            tl.LogMessage("GuideRateDeclination Set", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("GuideRateDeclination", true);
+	        }
+	    }
+
+	    public double GuideRateRightAscension
+	    {
+	        get
+	        {
+	            tl.LogMessage("GuideRateRightAscension Get", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("GuideRateRightAscension", false);
+	        }
+	        set
+	        {
+	            tl.LogMessage("GuideRateRightAscension Set", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("GuideRateRightAscension", true);
+	        }
+	    }
+
+	    public bool IsPulseGuiding
+	    {
+	        get
+	        {
+	            tl.LogMessage("IsPulseGuiding Get", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("IsPulseGuiding", false);
+	        }
+	    }
+
+	    public void MoveAxis(TelescopeAxes Axis, double Rate)
+	    {
+	        tl.LogMessage("MoveAxis", "Not implemented");
+	        throw new ASCOM.MethodNotImplementedException("MoveAxis");
+	    }
+
+        public void Park()
+        {
+            tl.LogMessage("Park", "Not implemented");
+            throw new ASCOM.MethodNotImplementedException("Park");
+        }
+
+	    public void PulseGuide(GuideDirections Direction, int Duration)
+	    {
+	        tl.LogMessage("PulseGuide", "Not implemented");
+	        throw new ASCOM.MethodNotImplementedException("PulseGuide");
+	    }
+
+	    public double RightAscension
+	    {
+	        get
+	        {
+	            double rightAscension = 0.0;
+	            tl.LogMessage("RightAscension", "Get - " + utilities.HoursToHMS(rightAscension));
+	            return rightAscension;
+	        }
+	    }
+
+        public double RightAscensionRate
+        {
+            get
+            {
+                double rightAscensionRate = 0.0;
+                tl.LogMessage("RightAscensionRate", "Get - " + rightAscensionRate.ToString());
+                return rightAscensionRate;
+            }
+            set
+            {
+                tl.LogMessage("RightAscensionRate Set", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("RightAscensionRate", true);
+            }
+        }
+
+        public void SetPark()
+        {
+            tl.LogMessage("SetPark", "Not implemented");
+            throw new ASCOM.MethodNotImplementedException("SetPark");
+        }
+
+        public PierSide SideOfPier
+        {
+            get
+            {
+                tl.LogMessage("SideOfPier Get", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("SideOfPier", false);
+            }
+            set
+            {
+                tl.LogMessage("SideOfPier Set", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("SideOfPier", true);
+            }
+        }
+
+	    public double SiderealTime
+	    {
+	        get
+	        {
+	            // Now using NOVAS 3.1
+	            double siderealTime = 0.0;
+	            using (var novas = new ASCOM.Astrometry.NOVAS.NOVAS31())
+	            {
+	                var jd = utilities.DateUTCToJulian(DateTime.UtcNow);
+	                novas.SiderealTime(jd, 0, novas.DeltaT(jd),
+	                    ASCOM.Astrometry.GstType.GreenwichApparentSiderealTime,
+	                    ASCOM.Astrometry.Method.EquinoxBased,
+	                    ASCOM.Astrometry.Accuracy.Reduced, ref siderealTime);
+	            }
+
+	            // Allow for the longitude
+	            siderealTime += SiteLongitude / 360.0 * 24.0;
+
+	            // Reduce to the range 0 to 24 hours
+	            siderealTime = astroUtilities.ConditionRA(siderealTime);
+
+	            tl.LogMessage("SiderealTime", "Get - " + siderealTime.ToString());
+	            return siderealTime;
+	        }
+	    }
+
+        public double SiteElevation
+        {
+            get
+            {
+                tl.LogMessage("SiteElevation Get", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("SiteElevation", false);
+            }
+            set
+            {
+                tl.LogMessage("SiteElevation Set", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("SiteElevation", true);
+            }
+        }
+
+	    public double SiteLatitude
+	    {
+	        get
+	        {
+	            tl.LogMessage("SiteLatitude Get", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("SiteLatitude", false);
+	        }
+	        set
+	        {
+	            tl.LogMessage("SiteLatitude Set", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("SiteLatitude", true);
+	        }
+	    }
+
+	    public double SiteLongitude
+	    {
+	        get
+	        {
+	            tl.LogMessage("SiteLongitude Get", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("SiteLongitude", false);
+	        }
+	        set
+	        {
+	            tl.LogMessage("SiteLongitude Set", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("SiteLongitude", true);
+	        }
+	    }
+
+        public short SlewSettleTime
+        {
+            get
+            {
+                tl.LogMessage("SlewSettleTime Get", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("SlewSettleTime", false);
+            }
+            set
+            {
+                tl.LogMessage("SlewSettleTime Set", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("SlewSettleTime", true);
+            }
+        }
+
+        public void SlewToAltAz(double Azimuth, double Altitude)
+        {
+            tl.LogMessage("SlewToAltAz", "Not implemented");
+            throw new ASCOM.MethodNotImplementedException("SlewToAltAz");
+        }
+
+        public void SlewToAltAzAsync(double Azimuth, double Altitude)
+        {
+            tl.LogMessage("SlewToAltAzAsync", "Not implemented");
+            throw new ASCOM.MethodNotImplementedException("SlewToAltAzAsync");
+        }
+
+	    public void SlewToCoordinates(double RightAscension, double Declination)
+	    {
+	        tl.LogMessage("SlewToCoordinates", "Not implemented");
+	        throw new ASCOM.MethodNotImplementedException("SlewToCoordinates");
+	    }
+
+	    public void SlewToCoordinatesAsync(double RightAscension, double Declination)
+	    {
+	        tl.LogMessage("SlewToCoordinatesAsync", "Not implemented");
+	        throw new ASCOM.MethodNotImplementedException("SlewToCoordinatesAsync");
+	    }
+
+	    public void SlewToTarget()
+	    {
+	        tl.LogMessage("SlewToTarget", "Not implemented");
+	        throw new ASCOM.MethodNotImplementedException("SlewToTarget");
+	    }
+
+	    public void SlewToTargetAsync()
+	    {
+	        tl.LogMessage("SlewToTargetAsync", "Not implemented");
+	        throw new ASCOM.MethodNotImplementedException("SlewToTargetAsync");
+	    }
+
+	    public bool Slewing
+	    {
+	        get
+	        {
+	            tl.LogMessage("Slewing Get", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("Slewing", false);
+	        }
+	    }
+
+	    public void SyncToAltAz(double Azimuth, double Altitude)
+	    {
+	        tl.LogMessage("SyncToAltAz", "Not implemented");
+	        throw new ASCOM.MethodNotImplementedException("SyncToAltAz");
+	    }
+
+	    public void SyncToCoordinates(double RightAscension, double Declination)
+	    {
+	        tl.LogMessage("SyncToCoordinates", "Not implemented");
+	        throw new ASCOM.MethodNotImplementedException("SyncToCoordinates");
+	    }
+
+	    public void SyncToTarget()
+	    {
+	        tl.LogMessage("SyncToTarget", "Not implemented");
+	        throw new ASCOM.MethodNotImplementedException("SyncToTarget");
+	    }
+
+	    public double TargetDeclination
+	    {
+	        get
+	        {
+	            tl.LogMessage("TargetDeclination Get", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("TargetDeclination", false);
+	        }
+	        set
+	        {
+	            tl.LogMessage("TargetDeclination Set", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("TargetDeclination", true);
+	        }
+	    }
+		 
+	    public double TargetRightAscension
+	    {
+	        get
+	        {
+	            tl.LogMessage("TargetRightAscension Get", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("TargetRightAscension", false);
+	        }
+	        set
+	        {
+	            tl.LogMessage("TargetRightAscension Set", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("TargetRightAscension", true);
+	        }
+	    }
+
+	    public bool Tracking
+	    {
+	        get
+	        {
+	            bool tracking = true;
+	            tl.LogMessage("Tracking", "Get - " + tracking.ToString());
+	            return tracking;
+	        }
+	        set
+	        {
+	            tl.LogMessage("Tracking Set", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("Tracking", true);
+	        }
+	    }
+
+	    public DriveRates TrackingRate
+	    {
+	        get
+	        {
+	            tl.LogMessage("TrackingRate Get", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("TrackingRate", false);
+	        }
+	        set
+	        {
+	            tl.LogMessage("TrackingRate Set", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("TrackingRate", true);
+	        }
+	    }
+
+	    public ITrackingRates TrackingRates
+	    {
+	        get
+	        {
+	            ITrackingRates trackingRates = new TrackingRates();
+	            tl.LogMessage("TrackingRates", "Get - ");
+	            foreach (DriveRates driveRate in trackingRates)
+	            {
+	                tl.LogMessage("TrackingRates", "Get - " + driveRate.ToString());
+	            }
+	            return trackingRates;
+	        }
+	    }
+
+	    public DateTime UTCDate
+	    {
+	        get
+	        {
+	            DateTime utcDate = DateTime.UtcNow;
+	            tl.LogMessage("TrackingRates", "Get - " + String.Format("MM/dd/yy HH:mm:ss", utcDate));
+	            return utcDate;
+	        }
+	        set
+	        {
+	            tl.LogMessage("UTCDate Set", "Not implemented");
+	            throw new ASCOM.PropertyNotImplementedException("UTCDate", true);
+	        }
+	    }
+
+        public void Unpark()
+        {
+            tl.LogMessage("Unpark", "Not implemented");
+            throw new ASCOM.MethodNotImplementedException("Unpark");
+        }
+        #endregion
+
+        protected virtual void Dispose(bool disposing)
+        {
+            this.Connected = false;
+            foreach (AxisController axisController in this.axisControllers)
+            {
+                axisController.Dispose();
+            }
+            this.deviceController.Dispose();
+            // Clean up the tracelogger and util objects
+            this.tl.Enabled = false;
+            this.tl.Dispose();
+            this.tl = null;
+            this.utilities.Dispose();
+            this.utilities = null;
+        }
+
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        #region unimplementable
+        public ArrayList SupportedActions
+        {
+            get
+            {
+                tl.LogMessage("SupportedActions Get", "Returning empty arraylist");
+                return new ArrayList();
+            }
+        }
+
+        public string Action(string actionName, string actionParameters)
+        {
+            throw new ASCOM.ActionNotImplementedException("Action " + actionName + " is not implemented by this driver");
+        }
+
+        #endregion
+
+        #region Helpers
+
+        /// Throws an exception if not connected to the hardware
+        private void CheckConnected(string message)
+        {
+            if (!this.deviceController.Connected)
+            {
+                throw new ASCOM.NotConnectedException(message);
+            }
+        }
+
+        /// Read the device configuration from the ASCOM Profile store
+        internal void ReadProfile()
+        {
+            using (Profile driverProfile = new Profile())
+            {
+                driverProfile.DeviceType = "Telescope";
+                traceState = ReadBoolFromProfile(driverProfile, "traceState", traceState);
+                comPort = ReadStringFromProfile(driverProfile, "comPort", comPort);
+                rightAscensionSideralRatePlus = ReadDoubleFromProfile(driverProfile, "rightAscensionSideralRatePlus", rightAscensionSideralRatePlus);
+                rightAscensionSideralRateMinus = ReadDoubleFromProfile(driverProfile, "rightAscensionSideralRateMinus", rightAscensionSideralRateMinus);
+                declinationSideralRatePlus = ReadDoubleFromProfile(driverProfile, "declinationSideralRatePlus", declinationSideralRatePlus);
+                declinationSideralRateMinus = ReadDoubleFromProfile(driverProfile, "declinationSideralRateMinus", declinationSideralRateMinus);
+            }
+        }
+
+        internal bool ReadBoolFromProfile(Profile driverProfile, String profileName, bool defaultValue)
+        {
+            return Convert.ToBoolean(ReadStringFromProfile(driverProfile, profileName, Convert.ToString(defaultValue)));
+        }
+
+        internal double ReadDoubleFromProfile(Profile driverProfile, String profileName, double defaultValue)
+        {
+            return Convert.ToDouble(ReadStringFromProfile(driverProfile, profileName, Convert.ToString(defaultValue)));
+        }
+
+        internal String ReadStringFromProfile(Profile driverProfile, String profileName, String defaultValue)
+        {
+            return driverProfile.GetValue(driverID, profileName, string.Empty, defaultValue);
+        }
+
+        /// Write the device configuration to the  ASCOM  Profile store
+        internal void WriteProfile()
+        {
+            using (Profile driverProfile = new Profile())
+            {
+                driverProfile.DeviceType = "Telescope";
+                driverProfile.WriteValue(driverID, "traceState", traceState.ToString());
+                driverProfile.WriteValue(driverID, "comPort", comPort.ToString());
+                driverProfile.WriteValue(driverID, "rightAscensionSideralRatePlus", rightAscensionSideralRatePlus.ToString());
+                driverProfile.WriteValue(driverID, "rightAscensionSideralRateMinus", rightAscensionSideralRateMinus.ToString());
+                driverProfile.WriteValue(driverID, "declinationSideralRatePlus", declinationSideralRatePlus.ToString());
+                driverProfile.WriteValue(driverID, "declinationSideralRateMinus", declinationSideralRateMinus.ToString());
+            }
+        }
+
+        internal Boolean Moving
+        {
+            get
+            {
+                //vk return axisControllers[(int)Axis.RA].Moving || axisControllers[(int)Axis.DEC].Moving;
+                return axisControllers[(int)Axis.RA].Moving;
+            }
+        }
+
+        #endregion
+
+        #region ASCOM Registration
+
+        private static void RegUnregASCOM(bool register)
+        {
+            using (var profile = new ASCOM.Utilities.Profile())
+            {
+                profile.DeviceType = "Telescope";
+                if (register)
+                {
+                    profile.Register(driverID, driverDescription);
+                }
+                else
+                {
+                    profile.Unregister(driverID);
+                }
+            }
+        }
+
+        [ComRegisterFunction]
+        public static void RegisterASCOM(Type t)
+        {
+            RegUnregASCOM(true);
+        }
+
+        [ComUnregisterFunction]
+        public static void UnregisterASCOM(Type t)
+        {
+            RegUnregASCOM(false);
+        }
+
+        #endregion
+    }
+}
+
