@@ -1,0 +1,9 @@
+*.dll
+*.pdb
+*.dll.config
+*.cache
+*.resources
+*.txt
+*.exe
+*.exe.config
+*.nlp
