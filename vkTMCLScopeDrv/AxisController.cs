@@ -1,6 +1,5 @@
 ﻿using ASCOM.Utilities;
 using System;
-using System.Threading;
 
 namespace ASCOM.vkTMCLScope
 {
@@ -20,9 +19,6 @@ namespace ASCOM.vkTMCLScope
 
         /// Actual hardware controller
         private DeviceController deviceController;
-
-        /// Thread that will wait for axis to finish slewing asynchronously
-        private Thread waitAndStopAsyncThread;
 
         /// Slew rate to use when moving in the MINUS orientation
         private double minusSlewRate;
@@ -104,18 +100,7 @@ namespace ASCOM.vkTMCLScope
             this.deviceController.Move(this.axis, orientation);
             //Start tracking move position
             this.axisMovementTracker.Start(this.CalculateSlewRate(orientation));
-            //Respect the duration if it has been specified
-            if (moveDuration != null)
-            {
-                if (async)
-                {
-                    this.WaitAndStopAsync((TimeSpan)moveDuration);
-                }
-                else
-                {
-                    this.WaitAndStop((TimeSpan)moveDuration);
-                }
-            }
+
         }
 
         /// Move the axis with the given orientation.
@@ -148,30 +133,7 @@ namespace ASCOM.vkTMCLScope
         /// Stop the hardware slew and aborts the waiting thread
         public void Stop()
         {
-            if (this.waitAndStopAsyncThread != null && this.waitAndStopAsyncThread.IsAlive)
-            {
-                //Stops the waiting thread
-                this.waitAndStopAsyncThread.Abort();
-                this.waitAndStopAsyncThread = null;
-            }
             this.StopMovement();
-        }
-
-        /// Wait for the axis to stop moving.
-        /// Will return immediately if no asynchronous move is currently taking place.
-        public void WaitAsyncMoveEnd()
-        {
-            if (this.waitAndStopAsyncThread != null && this.waitAndStopAsyncThread.IsAlive)
-            {
-                this.waitAndStopAsyncThread.Join();
-            }
-        }
-        /// Wait the given amount of time, then stop the movement
-        private void WaitAndStop(TimeSpan moveDuration)
-        {
-            Thread.Sleep(moveDuration);
-            this.StopMovement();
-            this.Log("WaitAndStop", "Waited for move to complete for " + moveDuration.ToString() + " sec, stopped. Current position is " + this.Position);
         }
 
         /// Stop the movement and the position tracking
@@ -182,20 +144,6 @@ namespace ASCOM.vkTMCLScope
 
             //Stop the hardware movement
             this.deviceController.Move(this.axis, null);
-        }
-
-        /// Start a thread that will execute WaitAndStop so that the waiting can be done in background.
-        /// Ensure that no other waiting thread for the axis is active before calling.
-        private void WaitAndStopAsync(TimeSpan moveDuration)
-        {
-            this.Log("StartAsyncMove", "Starting async thread");
-            this.waitAndStopAsyncThread = new Thread(
-                 delegate(object data)
-                 {
-                     WaitAndStop(moveDuration);
-                 }
-             );
-            this.waitAndStopAsyncThread.Start();
         }
 
         public void Dispose()

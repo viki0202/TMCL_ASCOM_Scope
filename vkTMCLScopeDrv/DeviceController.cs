@@ -39,27 +39,13 @@ namespace ASCOM.vkTMCLScope
             serialConnection.ReceiveTimeout = 5;
             serialConnection.Connected = true;
             this.connected = serialConnection.Connected;
-
-            //The arduino will send "INITIALIZED" by itself once it is ready (can take several seconds)
-            //vk String initialMessage = ReadResponse();
-            //Reset device and light up the LED
-            /* vk
-            this.connected = CommandBool("CONNECT");
-            if (!this.connected)
-            {
-                //close serial connection when it failed
-                serialConnection.Connected = false;
-            }
-            */
         }
 
         /// Disconnect from the arduino
         public void Disconnect()
         {
-            //Tell bye-bye to the device
-            //vk CommandBool("DISCONNECT");
             this.connected = false;
-            traceLogger.LogMessage("Connected Set", "Disconnecting");
+            traceLogger.LogMessage("Disconnect Set", "Disconnecting");
             serialConnection.Connected = false;
         }
 

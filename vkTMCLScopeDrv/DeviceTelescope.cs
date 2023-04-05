@@ -35,13 +35,15 @@ namespace ASCOM.vkTMCLScope
 
         /// ASCOM Utilities object, used only to calculate dates
         private Util utilities = new Util();
-		  AstroUtils astroUtilities = new AstroUtils();
+		AstroUtils astroUtilities = new AstroUtils();
 
         /// Logger
-         private TraceLogger tl;
+        private TraceLogger tl;
 
         /// Handles the communication with the arduino
         private DeviceController deviceController;
+
+        private bool parking;    
 
         /// Controller for each axis, talks with the device controller to start / stop movement, keeps track of the position while doing so
         private AxisController[] axisControllers;
@@ -256,9 +258,13 @@ namespace ASCOM.vkTMCLScope
         {
             get
             {
-                //No feedback on position=> never parked
-                tl.LogMessage("AtPark", "Get - " + false.ToString());
-                return false;
+                tl.LogMessage("AtPark", "Get - " + parking.ToString());
+                return parking;
+            }
+
+            set
+            {
+
             }
         }
 
@@ -303,8 +309,8 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("CanPark", "Get - " + false.ToString());
-	            return false;
+	            tl.LogMessage("CanPark", "Get - " + true.ToString());
+	            return true;
 	        }
 	    }
 
@@ -312,8 +318,8 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("CanPulseGuide", "Get - " + false.ToString());
-	            return false;
+                tl.LogMessage("CanPulseGuide", "Get - " + true.ToString());
+                return true;
 	        }
 	    }
 
@@ -366,8 +372,8 @@ namespace ASCOM.vkTMCLScope
         {
             get
             {
-                tl.LogMessage("CanSetTracking", "Get - " + false.ToString());
-                return false;
+                tl.LogMessage("CanSetTracking", "Get - " + true.ToString());
+                return true;
             }
         }
 
@@ -429,8 +435,8 @@ namespace ASCOM.vkTMCLScope
         {
             get
             {
-                tl.LogMessage("CanUnpark", "Get - " + false.ToString());
-                return false;
+                tl.LogMessage("CanUnpark", "Get - " + true.ToString());
+                return true;
             }
         }
 
@@ -438,7 +444,8 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            double declination = 0.0;
+	            double declination = 89.7740388889
+;
 	            tl.LogMessage("Declination", "Get - " + utilities.DegreesToDMS(declination, ":", ":"));
 	            return declination;
 	        }
@@ -549,8 +556,8 @@ namespace ASCOM.vkTMCLScope
 
         public void Park()
         {
-            tl.LogMessage("Park", "Not implemented");
-            throw new ASCOM.MethodNotImplementedException("Park");
+            tl.LogMessage("Park", "Implemented");
+            parking = true;
         }
 
 	    public void PulseGuide(GuideDirections Direction, int Duration)
@@ -563,7 +570,7 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            double rightAscension = 0.0;
+	            double rightAscension = 21.278889;
 	            tl.LogMessage("RightAscension", "Get - " + utilities.HoursToHMS(rightAscension));
 	            return rightAscension;
 	        }
@@ -727,7 +734,7 @@ namespace ASCOM.vkTMCLScope
 	        get
 	        {
 	            tl.LogMessage("Slewing Get", "Not implemented");
-	            throw new ASCOM.PropertyNotImplementedException("Slewing", false);
+	            return false;
 	        }
 	    }
 
@@ -781,14 +788,13 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            bool tracking = true;
-	            tl.LogMessage("Tracking", "Get - " + tracking.ToString());
-	            return tracking;
+	            //bool tracking = true;
+	            tl.LogMessage("Tracking", "Get - " + parking.ToString());
+	            return !parking;
 	        }
 	        set
 	        {
-	            tl.LogMessage("Tracking Set", "Not implemented");
-	            throw new ASCOM.PropertyNotImplementedException("Tracking", true);
+	            tl.LogMessage("vkTracking Set", value.ToString() );
 	        }
 	    }
 
@@ -811,10 +817,10 @@ namespace ASCOM.vkTMCLScope
 	        get
 	        {
 	            ITrackingRates trackingRates = new TrackingRates();
-	            tl.LogMessage("TrackingRates", "Get - ");
+	            tl.LogMessage("TrackingRates1", "Get - ");
 	            foreach (DriveRates driveRate in trackingRates)
 	            {
-	                tl.LogMessage("TrackingRates", "Get - " + driveRate.ToString());
+	                tl.LogMessage("TrackingRates2", "Get - " + driveRate.ToString());
 	            }
 	            return trackingRates;
 	        }
@@ -824,8 +830,8 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            DateTime utcDate = DateTime.UtcNow;
-	            tl.LogMessage("TrackingRates", "Get - " + String.Format("MM/dd/yy HH:mm:ss", utcDate));
+	            DateTime utcDate = DateTime.Now;
+	            tl.LogMessage("UTCDate", "Get - " + utcDate.ToString("O"));
 	            return utcDate;
 	        }
 	        set
@@ -837,8 +843,8 @@ namespace ASCOM.vkTMCLScope
 
         public void Unpark()
         {
-            tl.LogMessage("Unpark", "Not implemented");
-            throw new ASCOM.MethodNotImplementedException("Unpark");
+            tl.LogMessage("Unpark", " Implemented");
+            parking = false;
         }
         #endregion
 
