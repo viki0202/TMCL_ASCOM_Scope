@@ -19,7 +19,7 @@ namespace ASCOM.vkTMCLScope
         internal static string driverID = "ASCOM.vkTMCLScope.Telescope";
 
         /// Driver description that displays in the ASCOM Chooser.
-        private static string driverDescription = "vkTMCLScope driver v0.01";
+        private static string driverDescription = "vkTMCLScope driver v0.02";
 
         /// Right ascension and declination speed of the device in sideral multiple (earth rotation multiple)
         internal static double rightAscensionSideralRatePlus = 9;//8X Sideral Rate + 1 for earth rotation
@@ -43,7 +43,9 @@ namespace ASCOM.vkTMCLScope
         /// Handles the communication with the arduino
         private DeviceController deviceController;
 
-        private bool parking;    
+        private bool vk_parking;  
+        private bool vk_traking;  
+        private bool vk_slewing;         
 
         /// Controller for each axis, talks with the device controller to start / stop movement, keeps track of the position while doing so
         private AxisController[] axisControllers;
@@ -204,8 +206,7 @@ namespace ASCOM.vkTMCLScope
         #region ITelescope Implementation
         public void AbortSlew()
         {
-	        tl.LogMessage("AbortSlew", "Not implemented");
-	        throw new ASCOM.MethodNotImplementedException("AbortSlew");
+	        tl.LogMessage("AbortSlew", "Implemented");
         }
 
         public AlignmentModes AlignmentMode
@@ -258,8 +259,8 @@ namespace ASCOM.vkTMCLScope
         {
             get
             {
-                tl.LogMessage("AtPark", "Get - " + parking.ToString());
-                return parking;
+                tl.LogMessage("AtPark", "Get - " + vk_parking.ToString());
+                return vk_parking;
             }
 
             set
@@ -298,8 +299,8 @@ namespace ASCOM.vkTMCLScope
 	        tl.LogMessage("CanMoveAxis", "Get - " + Axis.ToString());
 	        switch (Axis)
 	        {
-	            case TelescopeAxes.axisPrimary: return false;
-	            case TelescopeAxes.axisSecondary: return false;
+	            case TelescopeAxes.axisPrimary: return true;
+	            case TelescopeAxes.axisSecondary: return true;
 	            case TelescopeAxes.axisTertiary: return false;
 	            default: throw new InvalidValueException("CanMoveAxis", Axis.ToString(), "0 to 2");
 	        }
@@ -381,8 +382,8 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("CanSlew", "Get - " + false.ToString());
-	            return false;
+	            tl.LogMessage("CanSlew", "Get - " + true.ToString());
+	            return true;
 	        }
 	    }
 
@@ -550,14 +551,14 @@ namespace ASCOM.vkTMCLScope
 
 	    public void MoveAxis(TelescopeAxes Axis, double Rate)
 	    {
-	        tl.LogMessage("MoveAxis", "Not implemented");
-	        throw new ASCOM.MethodNotImplementedException("MoveAxis");
+	        tl.LogMessage("vkMoveAxis", "Implemented");
+	        //throw new ASCOM.MethodNotImplementedException("MoveAxis");
 	    }
 
         public void Park()
         {
-            tl.LogMessage("Park", "Implemented");
-            parking = true;
+            tl.LogMessage("-vPark", "t " + vk_traking.ToString() + " s " + vk_slewing.ToString());
+            vk_parking = true;
         }
 
 	    public void PulseGuide(GuideDirections Direction, int Duration)
@@ -615,25 +616,9 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            // Now using NOVAS 3.1
-	            double siderealTime = 0.0;
-	            using (var novas = new ASCOM.Astrometry.NOVAS.NOVAS31())
-	            {
-	                var jd = utilities.DateUTCToJulian(DateTime.UtcNow);
-	                novas.SiderealTime(jd, 0, novas.DeltaT(jd),
-	                    ASCOM.Astrometry.GstType.GreenwichApparentSiderealTime,
-	                    ASCOM.Astrometry.Method.EquinoxBased,
-	                    ASCOM.Astrometry.Accuracy.Reduced, ref siderealTime);
-	            }
-
-	            // Allow for the longitude
-	            siderealTime += SiteLongitude / 360.0 * 24.0;
-
-	            // Reduce to the range 0 to 24 hours
-	            siderealTime = astroUtilities.ConditionRA(siderealTime);
-
-	            tl.LogMessage("SiderealTime", "Get - " + siderealTime.ToString());
-	            return siderealTime;
+                double siderealTime = (18.697374558 + 24.065709824419081 * (utilities.DateLocalToJulian(DateTime.Now) - 2451545.0)) % 24.0;
+                tl.LogMessage("SiderealTime", "Get - " + siderealTime.ToString());
+                return siderealTime;
 	        }
 	    }
 
@@ -733,8 +718,9 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("Slewing Get", "Not implemented");
-	            return false;
+	            tl.LogMessage("-vSlewing", "p " + vk_parking.ToString() + " t " + vk_traking.ToString());
+                vk_slewing = false;
+	            return vk_slewing;
 	        }
 	    }
 
@@ -788,9 +774,9 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            //bool tracking = true;
-	            tl.LogMessage("Tracking", "Get - " + parking.ToString());
-	            return !parking;
+	            tl.LogMessage("-vTracking", "p " + vk_parking.ToString() + " s " + vk_slewing.ToString());
+                vk_traking = false;
+	            return vk_traking;
 	        }
 	        set
 	        {
@@ -830,7 +816,7 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            DateTime utcDate = DateTime.Now;
+	            DateTime utcDate = DateTime.UtcNow;
 	            tl.LogMessage("UTCDate", "Get - " + utcDate.ToString("O"));
 	            return utcDate;
 	        }
@@ -843,8 +829,8 @@ namespace ASCOM.vkTMCLScope
 
         public void Unpark()
         {
-            tl.LogMessage("Unpark", " Implemented");
-            parking = false;
+            tl.LogMessage("-vUnpark", "t " + vk_traking.ToString() + " s " + vk_slewing.ToString());
+            vk_parking = false;
         }
         #endregion
 
