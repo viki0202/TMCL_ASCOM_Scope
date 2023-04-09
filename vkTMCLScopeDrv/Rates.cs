@@ -19,7 +19,7 @@ namespace ASCOM.vkTMCLScope
     [ComVisible(true)]
     public class Rate : ASCOM.DeviceInterface.IRate
     {
-        private double maximum = 0;
+        private double maximum = 1;
         private double minimum = 0;
 
         internal Rate(double minimum, double maximum)

@@ -27,6 +27,8 @@ namespace ASCOM.vkTMCLScope
         internal static double declinationSideralRatePlus = 8;
         internal static double declinationSideralRateMinus = 8;
 
+        internal static double declination = 89.7740388889;
+
         /// COM port for arduino access
         internal static string comPort = "";
 
@@ -44,9 +46,9 @@ namespace ASCOM.vkTMCLScope
         private DeviceController deviceController;
 
         private bool vk_parking;  
+        private bool vk_slewing;           
         private bool vk_traking;  
-        private bool vk_slewing;         
-
+     
         /// Controller for each axis, talks with the device controller to start / stop movement, keeps track of the position while doing so
         private AxisController[] axisControllers;
 
@@ -409,8 +411,8 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("CanSlewAsync", "Get - " + false.ToString());
-	            return false;
+	            tl.LogMessage("CanSlewAsync", "Get - " + true.ToString());
+	            return true;
 	        }
 	    }
 
@@ -418,8 +420,8 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("CanSync", "Get - " + false.ToString());
-	            return false;
+	            tl.LogMessage("CanSync", "Get - " + true.ToString());
+	            return true;
 	        }
 	    }
 
@@ -445,9 +447,9 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            double declination = 89.7740388889
-;
 	            tl.LogMessage("Declination", "Get - " + utilities.DegreesToDMS(declination, ":", ":"));
+                if(true == vk_slewing)
+                    declination -= 1;
 	            return declination;
 	        }
 	    }
@@ -551,13 +553,38 @@ namespace ASCOM.vkTMCLScope
 
 	    public void MoveAxis(TelescopeAxes Axis, double Rate)
 	    {
-	        tl.LogMessage("vkMoveAxis", "Implemented");
-	        //throw new ASCOM.MethodNotImplementedException("MoveAxis");
+            tl.LogMessage("MoveAxis", "TelescopeAxis - " + Axis.ToString() + "Rate - " + Rate.ToString());
+            //Some checks on given values for API conformity
+            if (Axis == TelescopeAxes.axisTertiary)
+            {
+                throw new ASCOM.InvalidValueException("TelescopeAxes", Axis.ToString(), "No ternary axis on ST-4");
+            }
+            IRate axisRate = this.AxisRates(Axis)[1];
+            if (Math.Abs(Rate) > axisRate.Maximum || Math.Abs(Rate) < axisRate.Minimum)
+            {
+                throw new ASCOM.InvalidValueException("AxisRate", Rate.ToString(), axisRate.Minimum + ".." + axisRate.Maximum);
+            }
+
+/*
+            var orientation = Rate < 0 ? Orientation.Minus : Orientation.Plus;
+            var axisController = Axis == TelescopeAxes.axisPrimary ? raAxisController : decAxisController;
+*/ 
+            if (Rate == 0)
+            {
+                //vk axisController.StopSlew();
+                vk_slewing = false;
+            }
+            else
+            {
+                //vk axisController.StartSlew(orientation);
+                vk_slewing = true;
+            }
+           
 	    }
 
         public void Park()
         {
-            tl.LogMessage("-vPark", "t " + vk_traking.ToString() + " s " + vk_slewing.ToString());
+            tl.LogMessage("-vPark","p "+vk_parking.ToString()+" s "+vk_slewing.ToString()+" t "+ vk_traking.ToString());
             vk_parking = true;
         }
 
@@ -640,13 +667,13 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("SiteLatitude Get", "Not implemented");
-	            throw new ASCOM.PropertyNotImplementedException("SiteLatitude", false);
+                tl.LogMessage("SiteLatitude Get", "Implemented");
+                return 50.811819;
 	        }
 	        set
 	        {
-	            tl.LogMessage("SiteLatitude Set", "Not implemented");
-	            throw new ASCOM.PropertyNotImplementedException("SiteLatitude", true);
+                //manually input position latitude
+                tl.LogMessage("SiteLatitude Set", "Implemented");                
 	        }
 	    }
 
@@ -654,13 +681,13 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("SiteLongitude Get", "Not implemented");
-	            throw new ASCOM.PropertyNotImplementedException("SiteLongitude", false);
+                tl.LogMessage("SiteLongitude Get", "Implemented");
+                return 19.08339275448795;
 	        }
 	        set
 	        {
-	            tl.LogMessage("SiteLongitude Set", "Not implemented");
-	            throw new ASCOM.PropertyNotImplementedException("SiteLongitude", true);
+                tl.LogMessage("SiteLongitude Set", "Implemented");
+                //manually input position latitude
 	        }
 	    }
 
@@ -692,14 +719,13 @@ namespace ASCOM.vkTMCLScope
 
 	    public void SlewToCoordinates(double RightAscension, double Declination)
 	    {
-	        tl.LogMessage("SlewToCoordinates", "Not implemented");
-	        throw new ASCOM.MethodNotImplementedException("SlewToCoordinates");
+            tl.LogMessage("SlewToCoordinates", "RightAscension=" + RightAscension.ToString() + ", Declination=" + Declination.ToString() + " (current position ra=" + this.RightAscension + ", dec=" + this.Declination);
 	    }
 
 	    public void SlewToCoordinatesAsync(double RightAscension, double Declination)
 	    {
-	        tl.LogMessage("SlewToCoordinatesAsync", "Not implemented");
-	        throw new ASCOM.MethodNotImplementedException("SlewToCoordinatesAsync");
+            tl.LogMessage("SlewToCoordinatesAsync", "RightAscension=" + RightAscension.ToString() + ", Declination=" + Declination.ToString() + " (current position ra=" + this.RightAscension + ", dec=" + this.Declination);
+
 	    }
 
 	    public void SlewToTarget()
@@ -718,8 +744,7 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("-vSlewing", "p " + vk_parking.ToString() + " t " + vk_traking.ToString());
-                vk_slewing = false;
+	            tl.LogMessage("-vSlewing","p "+vk_parking.ToString()+" s "+vk_slewing.ToString()+" t "+ vk_traking.ToString());
 	            return vk_slewing;
 	        }
 	    }
@@ -774,7 +799,7 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("-vTracking", "p " + vk_parking.ToString() + " s " + vk_slewing.ToString());
+	            tl.LogMessage("-vTracking","p "+vk_parking.ToString()+" s "+vk_slewing.ToString()+" t "+ vk_traking.ToString());
                 vk_traking = false;
 	            return vk_traking;
 	        }
@@ -829,7 +854,7 @@ namespace ASCOM.vkTMCLScope
 
         public void Unpark()
         {
-            tl.LogMessage("-vUnpark", "t " + vk_traking.ToString() + " s " + vk_slewing.ToString());
+            tl.LogMessage("-vUnpark","p "+vk_parking.ToString()+" s "+vk_slewing.ToString()+" t "+ vk_traking.ToString());
             vk_parking = false;
         }
         #endregion
