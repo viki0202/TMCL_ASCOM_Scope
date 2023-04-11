@@ -28,6 +28,7 @@ namespace ASCOM.vkTMCLScope
         internal static double declinationSideralRateMinus = 8;
 
         internal static double declination = 89.7740388889;
+        internal static DateTime then = DateTime.MinValue;
 
         /// COM port for arduino access
         internal static string comPort = "";
@@ -47,8 +48,11 @@ namespace ASCOM.vkTMCLScope
 
         private bool vk_parking;  
         private bool vk_slewing;           
-        private bool vk_traking;  
-     
+        private bool vk_traking; 
+
+        private double vk_rate;
+
+
         /// Controller for each axis, talks with the device controller to start / stop movement, keeps track of the position while doing so
         private AxisController[] axisControllers;
 
@@ -447,9 +451,18 @@ namespace ASCOM.vkTMCLScope
 	    {
 	        get
 	        {
-	            tl.LogMessage("Declination", "Get - " + utilities.DegreesToDMS(declination, ":", ":"));
-                if(true == vk_slewing)
-                    declination -= 1;
+                DateTime now = DateTime.Now;
+
+                if(then == DateTime.MinValue){
+                    tl.LogMessage("Declination", ":" + utilities.DegreesToDMS(declination, ":", ":"));
+                }
+                else{
+                    TimeSpan ts = now.Subtract(then);
+	                tl.LogMessage("Declination", ":" + utilities.DegreesToDMS(declination, ":", ":") + " t:" + ts.TotalSeconds + " r:" + vk_rate);
+                    if(true == vk_slewing)
+                        declination += vk_rate*ts.TotalSeconds;
+                }
+
 	            return declination;
 	        }
 	    }
@@ -553,6 +566,7 @@ namespace ASCOM.vkTMCLScope
 
 	    public void MoveAxis(TelescopeAxes Axis, double Rate)
 	    {
+            then = DateTime.Now;
             tl.LogMessage("MoveAxis", "TelescopeAxis - " + Axis.ToString() + "Rate - " + Rate.ToString());
             //Some checks on given values for API conformity
             if (Axis == TelescopeAxes.axisTertiary)
@@ -572,12 +586,20 @@ namespace ASCOM.vkTMCLScope
             if (Rate == 0)
             {
                 //vk axisController.StopSlew();
-                vk_slewing = false;
+                //vk_slewing = false;
             }
             else
             {
-                //vk axisController.StartSlew(orientation);
-                vk_slewing = true;
+                if(-vk_rate == Rate)
+                {
+                    vk_rate = 0;
+                    vk_slewing = false;
+                }
+                else
+                {
+                    vk_rate = Rate;
+                    vk_slewing = true;
+                }
             }
            
 	    }
