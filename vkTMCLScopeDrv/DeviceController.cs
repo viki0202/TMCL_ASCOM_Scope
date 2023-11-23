@@ -39,6 +39,8 @@ namespace ASCOM.vkTMCLScope
             serialConnection.ReceiveTimeout = 5;
             serialConnection.Connected = true;
             this.connected = serialConnection.Connected;
+            this.connected = true;
+            traceLogger.LogMessage("vkConnect", this.connected.ToString());
         }
 
         /// Disconnect from the arduino
