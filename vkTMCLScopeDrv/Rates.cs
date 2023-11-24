@@ -19,7 +19,7 @@ namespace ASCOM.vkTMCLScope
     [ComVisible(true)]
     public class Rate : ASCOM.DeviceInterface.IRate
     {
-        private double maximum = 1;
+        private double maximum = 0;
         private double minimum = 0;
 
         internal Rate(double minimum, double maximum)
@@ -66,6 +66,7 @@ namespace ASCOM.vkTMCLScope
     [ComVisible(true)]
     public class AxisRates : IAxisRates, IEnumerable
     {
+        private TelescopeAxes axis;
         private readonly Rate[] rates;
 
         //
@@ -74,16 +75,21 @@ namespace ASCOM.vkTMCLScope
         //
         internal AxisRates(TelescopeAxes axis)
         {
+            this.axis = axis;
+
             switch (axis)
             {
                 case TelescopeAxes.axisPrimary:
-                    this.rates = new Rate[] { new Rate(0, Constants.DEGREES_PER_SECOND * 8) };//8X Sideral Rate
+                    this.rates = new Rate[] { new Rate(0, (34d*2d)/3600d ) };  //2x tracking
                     break;
                 case TelescopeAxes.axisSecondary:
-                    this.rates = new Rate[] { new Rate(0, Constants.DEGREES_PER_SECOND * 8) };//8X Sideral Rate
+                    // TODO Initialize this array with any Secondary axis rates that your driver may provide
+                    //this.rates = new Rate[0];
+                    this.rates = new Rate[] { new Rate(0,2048d/3600d) };  //256x tracking
                     break;
                 case TelescopeAxes.axisTertiary:
-                    this.rates = new Rate[] { new Rate(0, Constants.DEGREES_PER_SECOND * 8) };//8X Sideral Rate
+                    // TODO Initialize this array with any Tertiary axis rates that your driver may provide
+                    this.rates = new Rate[]{ new Rate(0,8d/3600d) };
                     break;
             }
         }

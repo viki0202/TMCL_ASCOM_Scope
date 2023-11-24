@@ -19,7 +19,7 @@ namespace ASCOM.vkTMCLScope
         internal static string driverID = "ASCOM.vkTMCLScope.Telescope";
 
         /// Driver description that displays in the ASCOM Chooser.
-        private static string driverDescription = "vkTMCLScope driver v0.04";
+        private static string driverDescription = "vkTMCLScope driver v0.12";
 
         /// Right ascension and declination speed of the device in sideral multiple (earth rotation multiple)
         internal static double rightAscensionSideralRatePlus = 9;//8X Sideral Rate + 1 for earth rotation
@@ -51,10 +51,14 @@ namespace ASCOM.vkTMCLScope
         private bool vk_parking;  
         private bool vk_slewing;           
         private bool vk_traking = false; 
+        private int vk_speed;
 
         private double Rate_dec;
         private double Rate_ra;
+        private double Rate_tr = 1d/3600d;
 
+        public ArrayList actionsArrayList;
+		  
 
         /// Controller for each axis, talks with the device controller to start / stop movement, keeps track of the position while doing so
         private AxisController[] axisControllers;
@@ -75,6 +79,17 @@ namespace ASCOM.vkTMCLScope
             axisControllers[(int)Axis.RA] = new AxisController(Axis.RA, this.deviceController, -Constants.RA_PER_SECOND * rightAscensionSideralRateMinus, Constants.RA_PER_SECOND * rightAscensionSideralRatePlus);
             axisControllers[(int)Axis.DEC] = new AxisController(Axis.DEC, this.deviceController, -Constants.DEGREES_PER_SECOND * declinationSideralRateMinus, Constants.DEGREES_PER_SECOND * declinationSideralRatePlus);
             tl.LogMessage("Telescope", "Completed initialisation");
+            actionsArrayList = new ArrayList();
+
+            actionsArrayList.Add("CanMoveAxis"); //can move Alt, Azm
+            //actionsArrayList.Add("MoveAxis"); //not sure how to implement
+            actionsArrayList.Add("SlewToAltAz"); //functional
+            actionsArrayList.Add("Slewing"); //untested, not written?
+            actionsArrayList.Add("AbortSlew"); //functional
+            actionsArrayList.Add("Altitude"); //functional
+            //vk actionsArrayList.Add("Azimuth");  //functional
+            actionsArrayList.Add("SyncToAltAz"); //functional
+            actionsArrayList.Add("SupportedActions"); //redundant
         }
 
 
@@ -623,21 +638,78 @@ namespace ASCOM.vkTMCLScope
             vk_parking = true;
         }
 
-	    public void PulseGuide(GuideDirections Direction, int Duration)
-	    {
-	        tl.LogMessage("PulseGuide", "Not implemented");
-	        throw new ASCOM.MethodNotImplementedException("PulseGuide");
-	    }
+        public void PulseGuide(GuideDirections Direction, int Duration)
+        {
+            tl.LogMessage("PulseGuide", "Not implemented");
+            throw new ASCOM.MethodNotImplementedException("PulseGuide");
+        }
 
-	    public double RightAscension
-	    {
-	        get
-	        {
-	            double rightAscension = 21.278889;
-	            tl.LogMessage("RightAscension", "Get - " + utilities.HoursToHMS(rightAscension));
-	            return rightAscension;
-	        }
-	    }
+        public double RightAscension
+        {
+            get
+            {
+                DateTime now = DateTime.Now;
+                if(Then_ra == DateTime.MinValue){
+                    tl.LogMessage("RightAscension", ":" + utilities.HoursToHMS(Rektascensja));                 
+                }
+                else{
+                    TimeSpan ts = now.Subtract(Then_ra);
+                    Then_ra = DateTime.Now;
+                    
+                    if(true == vk_slewing){
+                        if(0 == vk_speed){
+                            if(Rate_ra > 0){
+                                byte[] spd_rqst = {0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2D, 0x75}; //left 40x?
+                                vk_speed = this.vkCommandSpeed(spd_rqst);
+
+                                tl.LogMessage("Scope_slew_left:", vk_speed.ToString());
+
+                            }else if(Rate_ra < 0)
+                            {
+                                byte[] spd_rqst = {0x01, 0x02, 0x00, 0x00, 0x00, 0x00, 0x2D, 0x75}; //right 40x?
+                                vk_speed = this.vkCommandSpeed(spd_rqst);
+
+                                tl.LogMessage("Scope_slew_right:", vk_speed.ToString());
+                            }
+                            else{
+
+                            }
+                            
+
+                        }
+                        tl.LogMessage("RightAscension", ":" + utilities.HoursToHMS(Rektascensja) + "\tt:" + ts.TotalSeconds + "\tr:" + Rate_ra);
+                        Rektascensja -= (Rate_ra*ts.TotalSeconds);
+                        return Rektascensja;
+                    }
+                    if(false == vk_traking){
+                        if(0 != vk_speed){
+
+					        byte[] spd_rqst = {0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+                            vk_speed = this.vkCommandSpeed(spd_rqst);
+
+                            tl.LogMessage("Scope_stp_speed:", vk_speed.ToString());
+                        }
+
+                        tl.LogMessage("vktrack", ":" + utilities.HoursToHMS(Rektascensja)  + "\tr:" + Rate_tr);
+                        Rektascensja += (Rate_tr*ts.TotalSeconds);  
+                    }  
+                    else
+                    {
+                        if(0 == vk_speed){
+                            byte[] spd_rqst = {0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x68};
+        					vk_speed = this.vkCommandSpeed(spd_rqst);
+
+                            tl.LogMessage("Scope_trk_speed:", vk_speed.ToString());
+                        }
+
+                        tl.LogMessage("vktrack", ":" + utilities.HoursToHMS(Rektascensja)  + "\tr:" + Rate_tr);
+                    }
+
+                }
+                 
+	            return Rektascensja;
+            }
+        }
 
         public double RightAscensionRate
         {
@@ -752,22 +824,23 @@ namespace ASCOM.vkTMCLScope
             throw new ASCOM.MethodNotImplementedException("SlewToAltAzAsync");
         }
 
-	    public void SlewToCoordinates(double RightAscension, double Declination)
-	    {
-            tl.LogMessage("SlewToCoordinates", "RightAscension=" + RightAscension.ToString() + ", Declination=" + Declination.ToString() + " (current position ra=" + this.RightAscension + ", dec=" + this.Declination);
-	    }
+        public void SlewToCoordinates(double rightAscension, double declination)
+        {
+            tl.LogMessage("SlewToCoordinates", "RightAscension=" + rightAscension.ToString() + ", Declination=" + declination.ToString() + " (current position ra=" + this.RightAscension + ", dec=" + this.Declination);
+            double rightAscensionDelta = rightAscension - this.RightAscension;
+        }
 
-	    public void SlewToCoordinatesAsync(double RightAscension, double Declination)
-	    {
-            tl.LogMessage("SlewToCoordinatesAsync", "RightAscension=" + RightAscension.ToString() + ", Declination=" + Declination.ToString() + " (current position ra=" + this.RightAscension + ", dec=" + this.Declination);
-				
+        public void SlewToCoordinatesAsync(double rightAscension, double declination)
+        {
+            tl.LogMessage("SlewToCoordinatesAsync", "RightAscension=" + rightAscension.ToString() + ", Declination=" + declination.ToString() + " (current position ra=" + this.RightAscension + ", dec=" + this.Declination);
+            
             byte[] spd_rqst = {0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0xF4};
 
             int spd = this.vkCommandSpeed(spd_rqst);
 
             tl.LogMessage("xxx", spd.ToString());
-            double rightAscensionDelta = RightAscension - this.RightAscension;
-	    }
+            double rightAscensionDelta = rightAscension - this.RightAscension;
+        }
 
 	    public void SlewToTarget()
 	    {
@@ -836,61 +909,64 @@ namespace ASCOM.vkTMCLScope
 	        }
 	    }
 
-	    public bool Tracking
-	    {
-	        get
-	        {
-	            tl.LogMessage("-vTracking","p "+vk_parking.ToString()+" s "+vk_slewing.ToString()+" t "+ vk_traking.ToString());
-	            return vk_traking;
-	        }
-	        set
-	        {
+        public bool Tracking
+        {
+            get
+            {
+					tl.LogMessage("-vTracking","p "+vk_parking.ToString()+" s "+vk_slewing.ToString()+" t "+ vk_traking.ToString());
+					return vk_traking;
+
+            }
+            set
+            {
 	            tl.LogMessage("vkTracking Set", value.ToString() );
-	        }
-	    }
+               vk_traking = value;
+            }
+        }
 
-	    public DriveRates TrackingRate
-	    {
-	        get
-	        {
-	            tl.LogMessage("TrackingRate Get", "Not implemented");
-	            throw new ASCOM.PropertyNotImplementedException("TrackingRate", false);
-	        }
-	        set
-	        {
-	            tl.LogMessage("TrackingRate Set", "Not implemented");
-	            throw new ASCOM.PropertyNotImplementedException("TrackingRate", true);
-	        }
-	    }
+        public DriveRates TrackingRate
+        {
+            get
+            {
+                var rate = TrackingRates[1];
+                tl.LogMessage("vkTrackingRate Get", rate.ToString());
+                return rate;
+            }
+            set
+            {
+                tl.LogMessage("TrackingRate Set", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("TrackingRate", true);
+            }
+        }
 
-	    public ITrackingRates TrackingRates
-	    {
-	        get
-	        {
-	            ITrackingRates trackingRates = new TrackingRates();
-	            tl.LogMessage("TrackingRates1", "Get - ");
-	            foreach (DriveRates driveRate in trackingRates)
-	            {
+        public ITrackingRates TrackingRates
+        {
+            get
+            {
+                ITrackingRates trackingRates = new TrackingRates();
+	             tl.LogMessage("TrackingRates1", "Get - ");
+                foreach (DriveRates driveRate in trackingRates)
+                {
 	                tl.LogMessage("TrackingRates2", "Get - " + driveRate.ToString());
-	            }
-	            return trackingRates;
-	        }
-	    }
+                }
+                return trackingRates;
+            }
+        }
 
-	    public DateTime UTCDate
-	    {
-	        get
-	        {
-	            DateTime utcDate = DateTime.UtcNow;
+        public DateTime UTCDate
+        {
+            get
+            {
+                DateTime utcDate = DateTime.UtcNow;
 	            tl.LogMessage("UTCDate", "Get - " + utcDate.ToString("O"));
-	            return utcDate;
-	        }
-	        set
-	        {
-	            tl.LogMessage("UTCDate Set", "Not implemented");
-	            throw new ASCOM.PropertyNotImplementedException("UTCDate", true);
-	        }
-	    }
+                return utcDate;
+            }
+            set
+            {
+                tl.LogMessage("UTCDate Set", "Not implemented");
+                throw new ASCOM.PropertyNotImplementedException("UTCDate", true);
+            }
+        }
 
         public void Unpark()
         {
@@ -926,8 +1002,8 @@ namespace ASCOM.vkTMCLScope
         {
             get
             {
-                tl.LogMessage("SupportedActions Get", "Returning empty arraylist");
-                return new ArrayList();
+                tl.LogMessage("SupportedActions Get", "Returning Actions arrayList");            
+                return actionsArrayList;
             }
         }
 
