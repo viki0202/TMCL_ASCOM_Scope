@@ -1,9 +1,29 @@
+# Visual Studio
+.vs/
+*.user
+*.suo
+
+# Build output
+[Bb]in/
+[Oo]bj/
+Debug/
+Release/
+x86/
+x64/
+AnyCPU/
+
+# Generated build files
 *.dll
+*.exe
 *.pdb
+*.tlb
 *.dll.config
+*.exe.config
 *.cache
 *.resources
-*.txt
-*.exe
-*.exe.config
 *.nlp
+*.FileListAbsolute.txt
+
+# Local publishing and packaging output
+publish/
+packages/
